@@ -249,19 +249,17 @@ Test suite breakdown:
 
 ## Screenshots
 
-<!-- Replace these placeholders with actual screenshots saved under docs/screenshots/ or similar -->
-
 ### Dashboard Overview & Repository Selector
-> `[Screenshot placeholder: BlastRadius dashboard showing metric cards, repository input, quick presets, and insufficient-history warning]`
+![BlastRadius dashboard showing metric cards, repository input, quick presets, and insufficient-history warning](docs/screenshots/dashboard-overview.png)
 
 ### Dependency Explorer & Per-File Impact Report
-> `[Screenshot placeholder: Source file list with filter chips alongside direct imports, dependents, transitive blast radius, and line-level evidence]`
+![Source file list with filter chips alongside direct imports, dependents, transitive blast radius, and line-level evidence](docs/screenshots/dependency-explorer.png)
 
 ### Co-Change Pairs & Heuristic Category Filters
-> `[Screenshot placeholder: Co-change table showing Hidden Coupling vs. Structural + Historical badges, category filters, and expanded commit evidence]`
+![Co-change table showing Raw Data weak-evidence badges, heuristic category filters, and expanded commit evidence](docs/screenshots/co-change-pairs.png)
 
 ### Cycles & Unresolved Imports
-> `[Screenshot placeholder: Circular dependency chains and unresolved imports table]`
+![Circular dependency chain and unresolved imports view for the sample fixture project](docs/screenshots/cycles-and-issues.png)
 
 ---
 
