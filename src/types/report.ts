@@ -8,8 +8,11 @@ export type EvidenceStrength = "meaningful" | "weak";
 export type RelationshipCategory =
   | "api-types"
   | "source-test"
-  | "dependency-management"
+  | "source-documentation"
+  | "test-documentation"
+  | "source-source"
   | "documentation"
+  | "dependency-management"
   | "ci-build-release"
   | "other";
 
@@ -72,9 +75,27 @@ export interface FileImpactSummary {
   cycles: string[][];
 }
 
+export type AnalyzeSource = "github" | "local";
+
 export interface GitAnalysisStatus {
   available: boolean;
   reason?: string;
+  notice?: string;
+}
+
+export interface GitHubRepositoryInfo {
+  owner: string;
+  repo: string;
+  url: string;
+  defaultBranch: string;
+  ref: string;
+  sizeKb: number;
+}
+
+export interface GitHubRateLimitSummary {
+  remaining: number | null;
+  limit: number | null;
+  resetAt: string | null;
 }
 
 export interface ImpactReportData {
@@ -90,7 +111,10 @@ export interface ImpactReportData {
 
 export interface BlastRadiusReport {
   analyzedAt: string;
+  source?: AnalyzeSource;
   repoPath: string;
+  repository?: GitHubRepositoryInfo;
+  githubRateLimit?: GitHubRateLimitSummary;
   gitStatus: GitAnalysisStatus;
   dependencies: DependencyGraph;
   git: GitHistoryAnalysis | null;
@@ -105,7 +129,9 @@ export interface RepoPreset {
 }
 
 export interface AnalyzeRequestPayload {
-  repoPath: string;
+  source?: AnalyzeSource;
+  githubUrl?: string;
+  repoPath?: string;
   maxCommits?: number;
   maxFilesPerCommit?: number;
   minSharedCommits?: number;

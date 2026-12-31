@@ -191,15 +191,27 @@ describe("impactReport history quality", () => {
     }
   });
 
-  it("handles BlastRadius itself (1 commit) without reporting false hidden-coupling findings", () => {
+  it("handles BlastRadius itself cleanly regardless of current commit count", () => {
     const deps = analyzeDependencies(".");
     const git = analyzeGitHistory(".");
     const impact = buildImpactReport(deps, git);
 
-    assert.equal(impact.historyQuality.analyzedCommits, 1);
-    assert.equal(impact.historyQuality.isInsufficient, true);
-    assert.equal(impact.hiddenRelationships.length, 0);
-    assert.ok(impact.rawCoChangePairs.length > 0);
-    assert.equal(impact.historyQuality.weakPairCount, impact.rawCoChangePairs.length);
+    assert.ok(impact.historyQuality.analyzedCommits >= 1);
+    assert.equal(
+      impact.historyQuality.isInsufficient,
+      impact.historyQuality.analyzedCommits < MIN_COMMITS_FOR_RELIABLE_HISTORY,
+    );
+    assert.ok(
+      impact.hiddenRelationships.every(
+        (pair) =>
+          pair.sharedCommits >= MIN_SHARED_COMMITS_FOR_MEANINGFUL &&
+          pair.evidenceStrength === "meaningful",
+      ),
+    );
+    assert.equal(
+      impact.historyQuality.weakPairCount,
+      impact.rawCoChangePairs.filter((pair) => pair.evidenceStrength === "weak")
+        .length,
+    );
   });
 });

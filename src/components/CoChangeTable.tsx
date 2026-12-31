@@ -27,14 +27,29 @@ const CATEGORY_OPTIONS: ReadonlyArray<{
     badgeClass: "border-emerald-500/30 bg-emerald-500/10 text-emerald-300",
   },
   {
-    value: "dependency-management",
-    label: "Dependency Management",
-    badgeClass: "border-sky-500/30 bg-sky-500/10 text-sky-300",
+    value: "source-documentation",
+    label: "Source ↔ Documentation",
+    badgeClass: "border-indigo-500/30 bg-indigo-500/10 text-indigo-300",
+  },
+  {
+    value: "test-documentation",
+    label: "Test ↔ Documentation",
+    badgeClass: "border-teal-500/30 bg-teal-500/10 text-teal-300",
+  },
+  {
+    value: "source-source",
+    label: "Source ↔ Source",
+    badgeClass: "border-violet-500/30 bg-violet-500/10 text-violet-300",
   },
   {
     value: "documentation",
-    label: "Documentation",
+    label: "Documentation ↔ Documentation",
     badgeClass: "border-fuchsia-500/30 bg-fuchsia-500/10 text-fuchsia-300",
+  },
+  {
+    value: "dependency-management",
+    label: "Dependency Management",
+    badgeClass: "border-sky-500/30 bg-sky-500/10 text-sky-300",
   },
   {
     value: "ci-build-release",
@@ -97,8 +112,11 @@ export function CoChangeTable({
     const counts: Record<RelationshipCategory, number> = {
       "api-types": 0,
       "source-test": 0,
-      "dependency-management": 0,
+      "source-documentation": 0,
+      "test-documentation": 0,
+      "source-source": 0,
       documentation: 0,
+      "dependency-management": 0,
       "ci-build-release": 0,
       other: 0,
     };

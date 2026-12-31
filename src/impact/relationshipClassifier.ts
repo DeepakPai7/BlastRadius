@@ -10,8 +10,11 @@ export const RELATIONSHIP_CATEGORY_LABELS: Record<
 > = {
   "api-types": "API / Type Declarations",
   "source-test": "Source ↔ Test",
+  "source-documentation": "Source ↔ Documentation",
+  "test-documentation": "Test ↔ Documentation",
+  "source-source": "Source ↔ Source",
+  documentation: "Documentation ↔ Documentation",
   "dependency-management": "Dependency Management",
-  documentation: "Documentation",
   "ci-build-release": "CI / Build / Release",
   other: "Other / Unclassified",
 };
@@ -19,8 +22,11 @@ export const RELATIONSHIP_CATEGORY_LABELS: Record<
 export const RELATIONSHIP_CATEGORY_ORDER: readonly RelationshipCategory[] = [
   "api-types",
   "source-test",
-  "dependency-management",
+  "source-documentation",
+  "test-documentation",
+  "source-source",
   "documentation",
+  "dependency-management",
   "ci-build-release",
   "other",
 ] as const;
@@ -31,7 +37,8 @@ type FileRole =
   | "ci-build-release"
   | "dependency-manifest"
   | "documentation"
-  | "source";
+  | "source"
+  | "other";
 
 const DEPENDENCY_FILENAMES = new Set([
   "package.json",
@@ -53,6 +60,8 @@ const DEPENDENCY_FILENAMES = new Set([
 const DOC_FILENAMES = new Set([
   "readme",
   "changelog",
+  "pre_release_changelog",
+  "pre_release_docs",
   "changes",
   "history",
   "license",
@@ -62,6 +71,24 @@ const DOC_FILENAMES = new Set([
   "security",
   "migration_guide",
   "upgrading",
+]);
+
+const SOURCE_EXTENSIONS = new Set([
+  ".js",
+  ".jsx",
+  ".mjs",
+  ".cjs",
+  ".ts",
+  ".tsx",
+  ".mts",
+  ".cts",
+  ".vue",
+  ".svelte",
+  ".css",
+  ".scss",
+  ".sass",
+  ".less",
+  ".html",
 ]);
 
 const CI_BUILD_CONFIG_REGEX =
@@ -126,8 +153,10 @@ function isTestFile(normalizedPath: string): boolean {
   if (/\.(test|spec)\.[cm]?[jt]sx?$/.test(fileName)) {
     return true;
   }
-  return segments.slice(0, -1).some((seg) => TEST_DIR_SEGMENTS.has(seg)) &&
-    /\.[cm]?[jt]sx?$/.test(lower);
+  return (
+    segments.slice(0, -1).some((seg) => TEST_DIR_SEGMENTS.has(seg)) &&
+    /\.[cm]?[jt]sx?$/.test(lower)
+  );
 }
 
 function isCiBuildReleaseFile(normalizedPath: string): boolean {
@@ -176,6 +205,11 @@ function isDocumentationFile(normalizedPath: string): boolean {
   return segments.slice(0, -1).some((seg) => DOC_DIR_SEGMENTS.has(seg));
 }
 
+function isSourceCodeFile(normalizedPath: string): boolean {
+  const ext = path.posix.extname(normalizedPath.toLowerCase());
+  return SOURCE_EXTENSIONS.has(ext);
+}
+
 function getFileRole(filePath: string): FileRole {
   const normalized = normalize(filePath);
   if (isTypeDeclarationFile(normalized)) {
@@ -193,7 +227,10 @@ function getFileRole(filePath: string): FileRole {
   if (isDocumentationFile(normalized)) {
     return "documentation";
   }
-  return "source";
+  if (isSourceCodeFile(normalized)) {
+    return "source";
+  }
+  return "other";
 }
 
 function buildResult(
@@ -207,9 +244,32 @@ function buildResult(
   };
 }
 
+function hasRolePair(
+  roleA: FileRole,
+  roleB: FileRole,
+  expected1: FileRole,
+  expected2: FileRole,
+): boolean {
+  return (
+    (roleA === expected1 && roleB === expected2) ||
+    (roleA === expected2 && roleB === expected1)
+  );
+}
+
+function pickByRole(
+  normA: string,
+  roleA: FileRole,
+  normB: string,
+  roleB: FileRole,
+  target: FileRole,
+): string {
+  return roleA === target ? normA : roleB === target ? normB : normA;
+}
+
 /**
- * Heuristically classifies a co-changed file pair based on file paths and extensions.
- * Classifications are descriptive labels only and do not prove functional coupling.
+ * Heuristically classifies a co-changed file pair using BOTH files' roles
+ * derived from paths and extensions. Classifications are descriptive labels
+ * only and do NOT prove functional coupling.
  */
 export function classifyFilePair(
   fileA: string,
@@ -220,58 +280,97 @@ export function classifyFilePair(
   const roleA = getFileRole(normA);
   const roleB = getFileRole(normB);
 
-  // 1. API / Type declarations
-  if (roleA === "type-declaration" || roleB === "type-declaration") {
-    const typeFile = roleA === "type-declaration" ? normA : normB;
-    return buildResult(
-      "api-types",
-      `Heuristic match: "${typeFile}" matches a type-declaration path or extension.`,
-    );
-  }
-
-  // 2. Source <-> Test (strictly one test file paired with one non-test source file)
-  if (
-    (roleA === "test" && roleB === "source") ||
-    (roleB === "test" && roleA === "source")
-  ) {
-    const testFile = roleA === "test" ? normA : normB;
-    const sourceFile = roleA === "source" ? normA : normB;
-    return buildResult(
-      "source-test",
-      `Heuristic match: "${sourceFile}" (source path) paired with "${testFile}" (test path).`,
-    );
-  }
-
-  // 3. CI / Build / Release
-  if (roleA === "ci-build-release" || roleB === "ci-build-release") {
-    const ciFile = roleA === "ci-build-release" ? normA : normB;
-    return buildResult(
-      "ci-build-release",
-      `Heuristic match: "${ciFile}" matches a CI, build, or release config/script path.`,
-    );
-  }
-
-  // 4. Dependency management (package manifests & lockfiles)
-  if (roleA === "dependency-manifest" || roleB === "dependency-manifest") {
-    const depFile = roleA === "dependency-manifest" ? normA : normB;
-    return buildResult(
-      "dependency-management",
-      `Heuristic match: "${depFile}" is a package manifest or lockfile.`,
-    );
-  }
-
-  // 5. Documentation
-  if (roleA === "documentation" || roleB === "documentation") {
-    const docFile = roleA === "documentation" ? normA : normB;
+  // 1. Documentation <-> Documentation
+  if (roleA === "documentation" && roleB === "documentation") {
     return buildResult(
       "documentation",
-      `Heuristic match: "${docFile}" matches a documentation path or extension.`,
+      `Heuristic match: both "${normA}" and "${normB}" match documentation paths or extensions.`,
     );
   }
 
-  // 6. Fallback
+  // 2. Test <-> Documentation (e.g. fetch.test.js <-> PRE_RELEASE_DOCS.md)
+  if (hasRolePair(roleA, roleB, "test", "documentation")) {
+    const testFile = pickByRole(normA, roleA, normB, roleB, "test");
+    const docFile = pickByRole(normA, roleA, normB, roleB, "documentation");
+    return buildResult(
+      "test-documentation",
+      `Heuristic match: "${testFile}" (test) paired with "${docFile}" (documentation).`,
+    );
+  }
+
+  // 3. Source / Type Declaration <-> Documentation (e.g. fetch.js <-> PRE_RELEASE_CHANGELOG.md)
+  if (
+    hasRolePair(roleA, roleB, "source", "documentation") ||
+    hasRolePair(roleA, roleB, "type-declaration", "documentation")
+  ) {
+    const docFile = pickByRole(normA, roleA, normB, roleB, "documentation");
+    const codeFile = docFile === normA ? normB : normA;
+    const codeRole = docFile === normA ? roleB : roleA;
+    return buildResult(
+      "source-documentation",
+      `Heuristic match: "${codeFile}" (${codeRole}) paired with "${docFile}" (documentation).`,
+    );
+  }
+
+  // 4. API / Type Declarations (type-declaration paired with type-declaration, source, or test)
+  if (
+    (roleA === "type-declaration" &&
+      (roleB === "type-declaration" || roleB === "source" || roleB === "test")) ||
+    (roleB === "type-declaration" &&
+      (roleA === "source" || roleA === "test"))
+  ) {
+    const typeFile = pickByRole(normA, roleA, normB, roleB, "type-declaration");
+    const otherFile = typeFile === normA ? normB : normA;
+    const otherRole = typeFile === normA ? roleB : roleA;
+    return buildResult(
+      "api-types",
+      `Heuristic match: "${typeFile}" (type declaration) paired with "${otherFile}" (${otherRole}).`,
+    );
+  }
+
+  // 5. Source <-> Test
+  if (hasRolePair(roleA, roleB, "source", "test")) {
+    const sourceFile = pickByRole(normA, roleA, normB, roleB, "source");
+    const testFile = pickByRole(normA, roleA, normB, roleB, "test");
+    return buildResult(
+      "source-test",
+      `Heuristic match: "${sourceFile}" (source) paired with "${testFile}" (test).`,
+    );
+  }
+
+  // 6. CI / Build / Release
+  if (roleA === "ci-build-release" || roleB === "ci-build-release") {
+    const ciFile = pickByRole(normA, roleA, normB, roleB, "ci-build-release");
+    const otherFile = ciFile === normA ? normB : normA;
+    const otherRole = ciFile === normA ? roleB : roleA;
+    return buildResult(
+      "ci-build-release",
+      `Heuristic match: "${ciFile}" (CI/build/release) paired with "${otherFile}" (${otherRole}).`,
+    );
+  }
+
+  // 7. Dependency Management (package manifests & lockfiles)
+  if (roleA === "dependency-manifest" || roleB === "dependency-manifest") {
+    const depFile = pickByRole(normA, roleA, normB, roleB, "dependency-manifest");
+    const otherFile = depFile === normA ? normB : normA;
+    const otherRole = depFile === normA ? roleB : roleA;
+    return buildResult(
+      "dependency-management",
+      `Heuristic match: "${depFile}" (package manifest/lockfile) paired with "${otherFile}" (${otherRole}).`,
+    );
+  }
+
+  // 8. Source <-> Source
+  if (roleA === "source" && roleB === "source") {
+    return buildResult(
+      "source-source",
+      `Heuristic match: both "${normA}" and "${normB}" match source code file extensions.`,
+    );
+  }
+
+  // 9. Fallback (e.g. test <-> test or non-code assets)
   return buildResult(
     "other",
-    "No specific file-path heuristic matched this pair.",
+    `Heuristic match: "${normA}" (${roleA}) paired with "${normB}" (${roleB}) has no specific pair category.`,
   );
 }

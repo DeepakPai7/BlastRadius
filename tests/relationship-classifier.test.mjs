@@ -43,6 +43,41 @@ describe("relationshipClassifier", () => {
     );
   });
 
+  it("distinguishes mixed documentation pairs instead of collapsing them all into Documentation", () => {
+    const sourceDoc = classifyFilePair(
+      "lib/adapters/fetch.js",
+      "PRE_RELEASE_CHANGELOG.md",
+    );
+    assert.equal(sourceDoc.category, "source-documentation");
+    assert.equal(sourceDoc.label, "Source ↔ Documentation");
+
+    const testDoc = classifyFilePair(
+      "PRE_RELEASE_DOCS.md",
+      "tests/unit/adapters/fetch.test.js",
+    );
+    assert.equal(testDoc.category, "test-documentation");
+    assert.equal(testDoc.label, "Test ↔ Documentation");
+
+    const typeDoc = classifyFilePair("index.d.ts", "README.md");
+    assert.equal(typeDoc.category, "source-documentation");
+
+    const docDoc = classifyFilePair(
+      "PRE_RELEASE_CHANGELOG.md",
+      "PRE_RELEASE_DOCS.md",
+    );
+    assert.equal(docDoc.category, "documentation");
+    assert.equal(docDoc.label, "Documentation ↔ Documentation");
+
+    assert.equal(
+      classifyFilePair("README.md", "CHANGELOG.md").category,
+      "documentation",
+    );
+    assert.equal(
+      classifyFilePair("LICENSE", "README.md").category,
+      "documentation",
+    );
+  });
+
   it("classifies dependency management pairs", () => {
     assert.equal(
       classifyFilePair("package.json", "package-lock.json").category,
@@ -55,21 +90,6 @@ describe("relationshipClassifier", () => {
     assert.equal(
       classifyFilePair("pnpm-lock.yaml", "package.json").category,
       "dependency-management",
-    );
-  });
-
-  it("classifies documentation pairs", () => {
-    assert.equal(
-      classifyFilePair("README.md", "CHANGELOG.md").category,
-      "documentation",
-    );
-    assert.equal(
-      classifyFilePair("lib/axios.js", "docs/interceptors.md").category,
-      "documentation",
-    );
-    assert.equal(
-      classifyFilePair("LICENSE", "README.md").category,
-      "documentation",
     );
   });
 
@@ -86,21 +106,30 @@ describe("relationshipClassifier", () => {
       classifyFilePair("scripts/release.js", "CHANGELOG.md").category,
       "ci-build-release",
     );
-    // Windows backslash paths should classify identically.
     assert.equal(
       classifyFilePair(".github\\workflows\\publish.yml", "src\\index.ts").category,
       "ci-build-release",
     );
   });
 
-  it("falls back to other / unclassified for generic source pairs", () => {
-    const result = classifyFilePair(
+  it("classifies source-to-source pairs and leaves non-code assets paired with docs as other", () => {
+    const sourcePair = classifyFilePair(
       "lib/adapters/http.js",
       "lib/helpers/buildURL.js",
     );
-    assert.equal(result.category, "other");
-    assert.equal(result.label, "Other / Unclassified");
-    assert.equal(RELATIONSHIP_CATEGORY_ORDER.length, 6);
+    assert.equal(sourcePair.category, "source-source");
+    assert.equal(sourcePair.label, "Source ↔ Source");
+
+    const assetDoc = classifyFilePair(
+      "README.md",
+      "docs/screenshots/dashboard-overview.png",
+    );
+    assert.equal(assetDoc.category, "documentation");
+
+    const rootAssetDoc = classifyFilePair("README.md", "banner.png");
+    assert.equal(rootAssetDoc.category, "other");
+
+    assert.equal(RELATIONSHIP_CATEGORY_ORDER.length, 9);
   });
 
   it("attaches classification in buildImpactReport without altering co-change math", () => {
@@ -146,7 +175,9 @@ describe("relationshipClassifier", () => {
           coChangeFrequency: 0.75,
           fileACommitRatio: 1,
           fileBCommitRatio: 0.75,
-          sampleCommits: [{ hash: "abc1234", date: "2026-01-01", subject: "sync types" }],
+          sampleCommits: [
+            { hash: "abc1234", date: "2026-01-01", subject: "sync types" },
+          ],
         },
       ],
       summary: {

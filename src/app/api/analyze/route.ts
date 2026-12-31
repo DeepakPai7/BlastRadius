@@ -3,6 +3,15 @@ import path from "node:path";
 import { NextResponse } from "next/server";
 import { analyzeDependencies } from "@/engine/analyzeDependencies";
 import { analyzeGitHistory } from "@/engine/analyzeGitHistory";
+import {
+  downloadAndExtractGitHubRepo,
+  fetchGitHubCommitHistory,
+  fetchGitHubRepoMetadata,
+  GITHUB_LIMITS,
+  GitHubAnalysisError,
+  parseAndValidateGitHubUrl,
+} from "@/git/githubAnalyzer";
+import { isGitHubUrlLike } from "@/git/githubUrl";
 import { buildImpactReport } from "@/impact/impactReport";
 import type { GitHistoryAnalysis, GitHistoryOptions } from "@/types/git";
 import type {
@@ -13,10 +22,22 @@ import type {
 } from "@/types/report";
 
 export const runtime = "nodejs";
+export const maxDuration = 60;
 
 const MAX_REPO_PATH_LENGTH = 512;
 
+function isLocalAnalysisEnabled(): boolean {
+  if (process.env.BLASTRADIUS_ALLOW_LOCAL === "true") {
+    return true;
+  }
+  return process.env.VERCEL !== "1";
+}
+
 function getAvailablePresets(): RepoPreset[] {
+  if (!isLocalAnalysisEnabled()) {
+    return [];
+  }
+
   const cwd = process.cwd();
   const candidates: RepoPreset[] = [
     {
@@ -117,10 +138,126 @@ function resolveAndValidateTargetPath(rawPath: string): string {
   return realTarget;
 }
 
+function getGitHubToken(): string | undefined {
+  const raw = process.env.GITHUB_TOKEN?.trim();
+  return raw ? raw : undefined;
+}
+
+async function handleGitHubAnalysis(
+  rawUrl: string,
+  maxCommits: number,
+  maxFilesPerCommit: number,
+  minSharedCommits: number,
+): Promise<Response> {
+  const token = getGitHubToken();
+  const parsed = parseAndValidateGitHubUrl(rawUrl);
+  const { metadata, ctx } = await fetchGitHubRepoMetadata({ parsed, token });
+
+  const { tempDir } = await downloadAndExtractGitHubRepo(metadata, ctx);
+  try {
+    const rawDeps = analyzeDependencies(tempDir);
+    // Replace internal server temp directory path with the canonical GitHub URL.
+    const dependencies = {
+      ...rawDeps,
+      rootDir: metadata.url,
+    };
+
+    const gitOptions: GitHistoryOptions = {
+      maxCommits,
+      maxFilesPerCommit,
+      minSharedCommits,
+    };
+
+    let git: GitHistoryAnalysis | null = null;
+    let gitStatus: GitAnalysisStatus = { available: true };
+    let rateLimit = ctx.lastRateLimit;
+
+    try {
+      const historyResult = await fetchGitHubCommitHistory(
+        metadata,
+        ctx,
+        gitOptions,
+      );
+      git = historyResult.analysis;
+      rateLimit = historyResult.rateLimit;
+
+      const notices: string[] = [];
+      if (historyResult.truncatedByRateLimit) {
+        notices.push(
+          "Commit history was stopped early to stay within the GitHub API rate limit.",
+        );
+      }
+      if (historyResult.truncatedByDeadline) {
+        notices.push(
+          "Commit history was stopped early to stay within the server execution time limit.",
+        );
+      }
+      if (notices.length > 0) {
+        gitStatus = { available: true, notice: notices.join(" ") };
+      }
+    } catch (error) {
+      if (error instanceof GitHubAnalysisError) {
+        gitStatus = { available: false, reason: error.message };
+        if (error.rateLimit) {
+          rateLimit = error.rateLimit;
+        }
+      } else {
+        gitStatus = {
+          available: false,
+          reason:
+            error instanceof Error
+              ? error.message
+              : "GitHub commit history analysis failed.",
+        };
+      }
+    }
+
+    const impact = buildImpactReport(dependencies, git);
+
+    const report: BlastRadiusReport = {
+      analyzedAt: new Date().toISOString(),
+      source: "github",
+      repoPath: metadata.url,
+      repository: {
+        owner: metadata.owner,
+        repo: metadata.repo,
+        url: metadata.url,
+        defaultBranch: metadata.defaultBranch,
+        ref: metadata.ref,
+        sizeKb: metadata.sizeKb,
+      },
+      githubRateLimit: rateLimit,
+      gitStatus,
+      dependencies,
+      git,
+      impact,
+    };
+
+    return NextResponse.json(report);
+  } finally {
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  }
+}
+
 export async function GET() {
+  const localEnabled = isLocalAnalysisEnabled();
+  const hasGitHubToken = Boolean(getGitHubToken());
+
   return NextResponse.json({
+    mode: {
+      githubEnabled: true,
+      localEnabled,
+      hasGitHubToken,
+    },
+    limits: {
+      defaultGitHubCommits: GITHUB_LIMITS.defaultCommits,
+      maxGitHubCommits: hasGitHubToken
+        ? GITHUB_LIMITS.maxAuthenticatedCommits
+        : GITHUB_LIMITS.maxUnauthenticatedCommits,
+      maxRepoSizeMb: Math.round(GITHUB_LIMITS.maxRepoSizeKb / 1024),
+    },
     presets: getAvailablePresets(),
-    cwd: process.cwd(),
+    cwd: localEnabled ? process.cwd() : null,
     restrictedRoot: Boolean(process.env.BLASTRADIUS_ALLOWED_ROOT?.trim()),
   });
 }
@@ -136,27 +273,101 @@ export async function POST(request: Request) {
     );
   }
 
-  if (!body || typeof body.repoPath !== "string") {
+  if (!body || typeof body !== "object") {
     return NextResponse.json(
-      { error: "Missing required field: repoPath." },
+      { error: "Request body must be a JSON object." },
+      { status: 400 },
+    );
+  }
+
+  const inferredGitHub =
+    body.source === "github" ||
+    typeof body.githubUrl === "string" ||
+    (typeof body.repoPath === "string" && isGitHubUrlLike(body.repoPath));
+
+  const maxFilesPerCommit = clampInteger(body.maxFilesPerCommit, 20, 2, 200);
+  const minSharedCommits = clampInteger(body.minSharedCommits, 1, 1, 50);
+
+  if (maxFilesPerCommit === null || minSharedCommits === null) {
+    return NextResponse.json(
+      {
+        error:
+          "Invalid Git filter options. Use maxFilesPerCommit (2-200) and minSharedCommits (1-50).",
+      },
+      { status: 400 },
+    );
+  }
+
+  if (inferredGitHub) {
+    const rawUrl =
+      typeof body.githubUrl === "string"
+        ? body.githubUrl
+        : typeof body.repoPath === "string"
+          ? body.repoPath
+          : "";
+
+    const hasToken = Boolean(getGitHubToken());
+    const maxGitHubAllowed = hasToken
+      ? GITHUB_LIMITS.maxAuthenticatedCommits
+      : GITHUB_LIMITS.maxUnauthenticatedCommits;
+    const maxCommits = clampInteger(
+      body.maxCommits,
+      GITHUB_LIMITS.defaultCommits,
+      1,
+      maxGitHubAllowed,
+    );
+
+    if (maxCommits === null) {
+      return NextResponse.json(
+        {
+          error: `Invalid commit limit for GitHub analysis. Use maxCommits between 1 and ${maxGitHubAllowed}.`,
+        },
+        { status: 400 },
+      );
+    }
+
+    try {
+      return await handleGitHubAnalysis(
+        rawUrl,
+        maxCommits,
+        maxFilesPerCommit,
+        minSharedCommits,
+      );
+    } catch (error) {
+      if (error instanceof GitHubAnalysisError) {
+        return NextResponse.json(
+          { error: error.message },
+          { status: error.statusCode },
+        );
+      }
+      const message =
+        error instanceof Error ? error.message : "GitHub analysis failed unexpectedly.";
+      return NextResponse.json({ error: message }, { status: 500 });
+    }
+  }
+
+  // Local filesystem workflow (available in local dev; disabled on Vercel by default).
+  if (!isLocalAnalysisEnabled()) {
+    return NextResponse.json(
+      {
+        error:
+          "Local filesystem analysis is disabled in this hosted deployment. Please enter a public GitHub repository URL.",
+      },
+      { status: 400 },
+    );
+  }
+
+  if (typeof body.repoPath !== "string") {
+    return NextResponse.json(
+      { error: "Missing required field: githubUrl or repoPath." },
       { status: 400 },
     );
   }
 
   const maxCommits = clampInteger(body.maxCommits, 500, 1, 2000);
-  const maxFilesPerCommit = clampInteger(body.maxFilesPerCommit, 20, 2, 200);
-  const minSharedCommits = clampInteger(body.minSharedCommits, 1, 1, 50);
-
-  if (
-    maxCommits === null ||
-    maxFilesPerCommit === null ||
-    minSharedCommits === null
-  ) {
+  if (maxCommits === null) {
     return NextResponse.json(
-      {
-        error:
-          "Invalid Git filter options. Use maxCommits (1-2000), maxFilesPerCommit (2-200), and minSharedCommits (1-50).",
-      },
+      { error: "Invalid Git filter option. Use maxCommits (1-2000)." },
       { status: 400 },
     );
   }
@@ -195,6 +406,7 @@ export async function POST(request: Request) {
 
     const report: BlastRadiusReport = {
       analyzedAt: new Date().toISOString(),
+      source: "local",
       repoPath,
       gitStatus,
       dependencies,
