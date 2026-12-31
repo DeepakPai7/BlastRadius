@@ -249,17 +249,19 @@ Test suite breakdown:
 
 ## Screenshots
 
+Captured from a real local analysis of the [Axios](https://github.com/axios/axios) repository (297 JS/TS files, 482 analyzed non-merge commits, 18 large commits skipped).
+
 ### Dashboard Overview & Repository Selector
-![BlastRadius dashboard showing metric cards, repository input, quick presets, and insufficient-history warning](docs/screenshots/dashboard-overview.png)
+![BlastRadius analyzing Axios with metric cards for 297 files, 422 internal dependencies, 526 external dependencies, 5 unresolved imports, 794 meaningful co-change pairs, and 0 circular dependencies](docs/screenshots/dashboard-overview.png)
 
 ### Dependency Explorer & Per-File Impact Report
-![Source file list with filter chips alongside direct imports, dependents, transitive blast radius, and line-level evidence](docs/screenshots/dependency-explorer.png)
+![Dependency Explorer showing lib/core/Axios.js with a 60-file transitive blast radius alongside hidden co-change counts per file](docs/screenshots/dependency-explorer.png)
 
 ### Co-Change Pairs & Heuristic Category Filters
-![Co-change table showing Raw Data weak-evidence badges, heuristic category filters, and expanded commit evidence](docs/screenshots/co-change-pairs.png)
+![Co-Change Pairs on Axios showing index.d.cts and index.d.ts co-changing in 34 commits (89.5% frequency) with heuristic category filters and sample commit evidence](docs/screenshots/co-change-pairs.png)
 
 ### Cycles & Unresolved Imports
-![Circular dependency chain and unresolved imports view for the sample fixture project](docs/screenshots/cycles-and-issues.png)
+![Cycles and Issues tab on Axios showing zero circular dependencies and 5 unresolved non-JS/declaration imports with exact line and column locations](docs/screenshots/cycles-and-issues.png)
 
 ---
 
